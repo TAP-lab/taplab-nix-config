@@ -60,6 +60,36 @@ in
     '';
   };
 
+  # Also sends nixos-<number> as the DHCP hostname on wired and wifi connections.
+  # The setting is stored per connection, so the first time one comes up it is
+  # saved and the connection is reactivated once.
+  networking.networkmanager.dispatcherScripts = [
+    {
+      type = "basic";
+      source = pkgs.writeShellScript "taplab-dhcp-hostname" ''
+        [ "$2" = "up" ] || exit 0
+        [ -s /etc/taplab-laptop-number ] || exit 0
+
+        nmcli=${pkgs.networkmanager}/bin/nmcli
+        name="nixos-$(${pkgs.coreutils}/bin/tr -d '[:space:]' < /etc/taplab-laptop-number)"
+
+        case "$($nmcli -g connection.type connection show "$CONNECTION_UUID")" in
+          802-3-ethernet | 802-11-wireless) ;;
+          *) exit 0 ;;
+        esac
+
+        # Already correct, so don't reconnect again.
+        [ "$($nmcli -g ipv4.dhcp-hostname connection show "$CONNECTION_UUID")" = "$name" ] \
+          && [ "$($nmcli -g ipv6.dhcp-hostname connection show "$CONNECTION_UUID")" = "$name" ] \
+          && exit 0
+
+        $nmcli connection modify "$CONNECTION_UUID" \
+          ipv4.dhcp-hostname "$name" ipv6.dhcp-hostname "$name" || exit 1
+        $nmcli --wait 0 connection up "$CONNECTION_UUID"
+      '';
+    }
+  ];
+
   #Prevents NetworkManager from overriding the hostname
   networking.networkmanager.settings = {
     main.hostname-mode = "none";
