@@ -22,10 +22,24 @@
   networking.hostName = "nixos";
   networking.domain = "taplab.nz";
 
-  # Sends nixos-<number> to DHCP, using the number in /etc/taplab-laptop-number,
-  # so each laptop can be identified on the network without changing its local
-  # hostname. The setting is stored per connection, so the first time a wired or
-  # wifi connection comes up it is saved and the connection is reactivated once.
+  # Sets the network-facing hostname from the number in /etc/taplab-laptop-number, if it exists. This is used to identify the device on the network (e.g. via DHCP/SSH) without changing its local hostname from nixos
+  systemd.services.set-network-hostname = {
+    wantedBy = [ "multi-user.target" ];
+    before = [ "network-pre.target" ];
+    serviceConfig.Type = "oneshot";
+    path = [ pkgs.nettools ];
+    script = ''
+      if [ -f /etc/taplab-laptop-number ]; then
+        hostname "nixos-$(cat /etc/taplab-laptop-number)"
+      else
+        echo "taplab-laptop-number file not found"
+      fi
+    '';
+  };
+
+  # Also sends nixos-<number> as the DHCP hostname on wired and wifi connections.
+  # The setting is stored per connection, so the first time one comes up it is
+  # saved and the connection is reactivated once.
   networking.networkmanager.dispatcherScripts = [
     {
       type = "basic";
@@ -53,7 +67,7 @@
     }
   ];
 
-  # Prevents NetworkManager from overriding the hostname
+  #Prevents NetworkManager from overriding the hostname
   networking.networkmanager.settings = {
     main.hostname-mode = "none";
   };
