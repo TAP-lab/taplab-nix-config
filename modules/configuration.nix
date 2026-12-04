@@ -22,22 +22,38 @@
   networking.hostName = "nixos";
   networking.domain = "taplab.nz";
 
-  # Sets the network-facing hostname from the number in /etc/taplab-laptop-number, if it exists. This is used to identify the device on the network (e.g. via DHCP/SSH) without changing its local hostname from nixos
-  systemd.services.set-network-hostname = {
-    wantedBy = [ "multi-user.target" ];
-    before = [ "network-pre.target" ];
-    serviceConfig.Type = "oneshot";
-    path = [ pkgs.nettools ];
-    script = ''
-      if [ -f /etc/taplab-laptop-number ]; then
-        hostname "nixos-$(cat /etc/taplab-laptop-number)"
-      else
-        echo "taplab-laptop-number file not found"
-      fi
-    '';
-  };
+  # Sends nixos-<number> to DHCP, using the number in /etc/taplab-laptop-number,
+  # so each laptop can be identified on the network without changing its local
+  # hostname. The setting is stored per connection, so the first time a wired or
+  # wifi connection comes up it is saved and the connection is reactivated once.
+  networking.networkmanager.dispatcherScripts = [
+    {
+      type = "basic";
+      source = pkgs.writeShellScript "taplab-dhcp-hostname" ''
+        [ "$2" = "up" ] || exit 0
+        [ -s /etc/taplab-laptop-number ] || exit 0
 
-  #Prevents NetworkManager from overriding the hostname
+        nmcli=${pkgs.networkmanager}/bin/nmcli
+        name="nixos-$(${pkgs.coreutils}/bin/tr -d '[:space:]' < /etc/taplab-laptop-number)"
+
+        case "$($nmcli -g connection.type connection show "$CONNECTION_UUID")" in
+          802-3-ethernet | 802-11-wireless) ;;
+          *) exit 0 ;;
+        esac
+
+        # Already correct, so don't reconnect again.
+        [ "$($nmcli -g ipv4.dhcp-hostname connection show "$CONNECTION_UUID")" = "$name" ] \
+          && [ "$($nmcli -g ipv6.dhcp-hostname connection show "$CONNECTION_UUID")" = "$name" ] \
+          && exit 0
+
+        $nmcli connection modify "$CONNECTION_UUID" \
+          ipv4.dhcp-hostname "$name" ipv6.dhcp-hostname "$name" || exit 1
+        $nmcli --wait 0 connection up "$CONNECTION_UUID"
+      '';
+    }
+  ];
+
+  # Prevents NetworkManager from overriding the hostname
   networking.networkmanager.settings = {
     main.hostname-mode = "none";
   };
